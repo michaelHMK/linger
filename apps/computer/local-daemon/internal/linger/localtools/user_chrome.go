@@ -13,7 +13,7 @@ import (
 // childEnvironmentKeys are the only variables browser and desktop children
 // inherit. Windows needs its folder variables: Playwright locates chrome.exe
 // and Node resolves system paths through them.
-var childEnvironmentKeys = []string{"HOME", "USER", "PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR",
+var childEnvironmentKeys = []string{"HOME", "USER", "PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
 	"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE",
 	"USERPROFILE", "USERNAME", "LOCALAPPDATA", "APPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA",
 	"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "HOMEDRIVE", "HOMEPATH"}
@@ -42,11 +42,72 @@ func environmentValue(env []string, key string) string {
 	return ""
 }
 
-// chromeExecutable returns the installed Google Chrome. The Agent profile and
-// the extension connection both use it; neither downloads a browser.
+// chromeExecutable returns the installed Google Chrome or Chromium. The
+// isolated Agent profile uses it; neither downloads a browser.
 func chromeExecutable(env []string) string {
 	chrome, _ := BrowserCandidates(runtime.GOOS, env)
 	return firstFile(chrome)
+}
+
+// EverydayChromeExecutable returns the everyday Chrome or Chromium executable
+// on goos that can connect via Chrome Native Messaging or the Playwright
+// Extension. On Linux, Snap Chromium (/snap/bin/chromium, symlinks resolving
+// to Snap, and Ubuntu's /usr/bin/chromium-browser or /bin/chromium-browser
+// wrapper when Snap Chromium is installed) is skipped because Snap confinement
+// blocks host Native Messaging executables.
+func EverydayChromeExecutable(goos string, env []string) string {
+	chrome, _ := BrowserCandidates(goos, env)
+	return everydayChromeExecutableWith(goos, chrome, isRegularFile, resolvePath)
+}
+
+func resolvePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != "" {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(path)
+}
+
+func isLinuxSnapPath(path string) bool {
+	cleaned := filepath.Clean(path)
+	return strings.HasPrefix(cleaned, "/snap/") || cleaned == "/usr/bin/snap" || cleaned == "/bin/snap"
+}
+
+func isUbuntuSnapChromiumWrapper(path string) bool {
+	cleaned := filepath.Clean(path)
+	return cleaned == "/usr/bin/chromium-browser" || cleaned == "/bin/chromium-browser"
+}
+
+func everydayChromeExecutableFrom(goos string, candidates []string, isRegular func(string) bool) string {
+	return everydayChromeExecutableWith(goos, candidates, isRegular, nil)
+}
+
+func everydayChromeExecutableWith(goos string, candidates []string, isRegular func(string) bool, resolve func(string) string) string {
+	if goos != "linux" {
+		for _, candidate := range candidates {
+			if isRegular(candidate) {
+				return candidate
+			}
+		}
+		return ""
+	}
+	hasSnapChromium := isRegular("/snap/bin/chromium")
+	for _, candidate := range candidates {
+		cleaned := filepath.Clean(candidate)
+		if isLinuxSnapPath(cleaned) || (hasSnapChromium && isUbuntuSnapChromiumWrapper(cleaned)) {
+			continue
+		}
+		if !isRegular(candidate) {
+			continue
+		}
+		if resolve != nil {
+			resolved := resolve(candidate)
+			if isLinuxSnapPath(resolved) || (hasSnapChromium && isUbuntuSnapChromiumWrapper(resolved)) {
+				continue
+			}
+		}
+		return candidate
+	}
+	return ""
 }
 
 // managedBrowserExecutable returns the browser the Agent profile runs in:
@@ -107,15 +168,37 @@ func BrowserCandidates(goos string, env []string) (chrome, edge []string) {
 
 func firstFile(candidates []string) string {
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+		if isRegularFile(candidate) {
 			return candidate
 		}
 	}
 	return ""
 }
 
-func chromeUserDataDirectory(env []string) string {
-	switch runtime.GOOS {
+func linuxConfigDir(homeDir string, env []string) string {
+	if xdg := environmentValue(env, "XDG_CONFIG_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+		return xdg
+	}
+	if homeDir != "" {
+		return filepath.Join(homeDir, ".config")
+	}
+	return ""
+}
+
+func linuxChromeUserDataDir(configDir, executable string) string {
+	if configDir == "" {
+		return ""
+	}
+	if base := filepath.Base(executable); base == "chromium" || base == "chromium-browser" {
+		return filepath.Join(configDir, "chromium")
+	}
+	return filepath.Join(configDir, "google-chrome")
+}
+
+// ChromeUserDataDirectory returns the Chrome/Chromium user data directory on
+// goos for the everyday browser executable resolved from env.
+func ChromeUserDataDirectory(goos string, env []string) string {
+	switch goos {
 	case "darwin":
 		if home := environmentValue(env, "HOME"); home != "" {
 			return filepath.Join(home, "Library", "Application Support", "Google", "Chrome")
@@ -124,8 +207,14 @@ func chromeUserDataDirectory(env []string) string {
 		if local := environmentValue(env, "LOCALAPPDATA"); local != "" {
 			return filepath.Join(local, "Google", "Chrome", "User Data")
 		}
+	case "linux":
+		return linuxChromeUserDataDir(linuxConfigDir(environmentValue(env, "HOME"), env), EverydayChromeExecutable("linux", env))
 	}
 	return ""
+}
+
+func chromeUserDataDirectory(env []string) string {
+	return ChromeUserDataDirectory(runtime.GOOS, env)
 }
 
 type userChromeInstall struct{ executable, profile string }
@@ -313,7 +402,7 @@ func installedLingerExtensionID(env []string, profile string) string {
 }
 
 func findUserChromeForExtension(env []string, requested, extensionID string) (userChromeInstall, error) {
-	executable := chromeExecutable(env)
+	executable := EverydayChromeExecutable(runtime.GOOS, env)
 	if executable == "" {
 		return userChromeInstall{}, &BrowserCommandError{"BROWSER_UNAVAILABLE", "install Google Chrome to connect the everyday browser", false}
 	}

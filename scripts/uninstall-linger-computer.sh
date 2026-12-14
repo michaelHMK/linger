@@ -560,6 +560,12 @@ reconcile_native_messaging_hosts() {
     )
   else
     local cfg="$HOME/.config"
+    if [[ -n "${XDG_CONFIG_HOME:-}" && "$XDG_CONFIG_HOME" == /* ]]; then
+      cfg="$XDG_CONFIG_HOME"
+      while [[ "$cfg" == */ && "$cfg" != "/" ]]; do
+        cfg="${cfg%/}"
+      done
+    fi
     host_dirs=(
       "$cfg/google-chrome/NativeMessagingHosts"
       "$cfg/chromium/NativeMessagingHosts"

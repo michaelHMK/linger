@@ -2147,6 +2147,73 @@ esac
     expect((await stat(manifestPath)).mode & 0o777).toBe(0o600);
   });
 
+  it.skipIf(process.platform !== "linux")(
+    "reconciles Linux Native Messaging manifests under absolute XDG_CONFIG_HOME and ignores relative values",
+    async ({ expect }) => {
+      const writeManifest = async (dir: string, hostExecutable: string) => {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        const manifestPath = path.join(dir, "com.heylinger.computer.json");
+        await writeFile(
+          manifestPath,
+          JSON.stringify({
+            name: "com.heylinger.computer",
+            path: hostExecutable,
+            type: "stdio",
+            allowed_origins: [],
+          }),
+          { mode: 0o600 },
+        );
+        return manifestPath;
+      };
+
+      const absFixture = await installerFixture("1.2.3");
+      await runInstaller(absFixture);
+      const xdgConfigHome = path.join(absFixture.home, "custom-xdg");
+      const absManifests = await Promise.all([
+        writeManifest(
+          path.join(xdgConfigHome, "google-chrome/NativeMessagingHosts"),
+          absFixture.dispatcher,
+        ),
+        writeManifest(
+          path.join(xdgConfigHome, "chromium/NativeMessagingHosts"),
+          absFixture.dispatcher,
+        ),
+      ]);
+      await execFileAsync("bash", [uninstaller], {
+        env: {
+          ...absFixture.environment,
+          XDG_CONFIG_HOME: `${xdgConfigHome}/`,
+        },
+      });
+      for (const manifestPath of absManifests) {
+        await expect(stat(manifestPath)).rejects.toThrow();
+      }
+
+      const relFixture = await installerFixture("1.2.3");
+      await runInstaller(relFixture);
+      const defaultManifest = await writeManifest(
+        path.join(
+          relFixture.home,
+          ".config/google-chrome/NativeMessagingHosts",
+        ),
+        relFixture.dispatcher,
+      );
+      const relativeManifest = await writeManifest(
+        path.join(
+          relFixture.home,
+          "relative-xdg/google-chrome/NativeMessagingHosts",
+        ),
+        relFixture.dispatcher,
+      );
+      await execFileAsync("bash", [uninstaller], {
+        cwd: relFixture.home,
+        env: { ...relFixture.environment, XDG_CONFIG_HOME: "relative-xdg" },
+      });
+      await expect(stat(defaultManifest)).rejects.toThrow();
+      await expect(stat(relativeManifest)).resolves.toBeDefined();
+    },
+  );
+
   it("uninstalls the executable while preserving data unless purge is explicit", async ({
     expect,
   }) => {

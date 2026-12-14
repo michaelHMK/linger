@@ -91,7 +91,6 @@ func newPairingTestManager(t *testing.T, stateDir, homeDir, computerID, displayN
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.noEverydayChrome = false
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
@@ -1181,13 +1180,9 @@ func TestBrowserPairingApproveAndVerifyLifecycle(t *testing.T) {
 }
 
 func TestBrowserPairingSkipInteraction(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome pairing is not enabled on Linux")
-	}
-
 	t.Run("completing_pairing_clears_skip_marker_and_routes_to_extension", func(t *testing.T) {
 		m := newPairingTestManager(t, t.TempDir(), t.TempDir(), "comp-skip", "Skip Mac")
-		m.env = []string{fakeEverydayChrome(t)}
+		m.env = fakeEverydayChrome(t)
 		bridge := m.BrowserBridgeHandler()
 		m.verifyUserChromeFn = func(_ context.Context, _ *browserConnection) error { return nil }
 
@@ -1275,9 +1270,6 @@ func TestBrowserPairingSkipInteraction(t *testing.T) {
 }
 
 func TestCallLiveBrowserCapturesDisconnectGenerationAfterReconnect(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome is not enabled on Linux")
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1291,7 +1283,6 @@ func TestCallLiveBrowserCapturesDisconnectGenerationAfterReconnect(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	m.noEverydayChrome = false
 	m.env = append(chromeHome(t, "0.6.0_0"), "LINGER_LOCAL_TOOL_FIXTURE=image")
 
 	token1 := strings.Repeat("A", 43)
@@ -1319,9 +1310,6 @@ func TestCallLiveBrowserCapturesDisconnectGenerationAfterReconnect(t *testing.T)
 }
 
 func TestCallLiveBrowserReportsDisconnectedAfterLingerExtensionDisconnect(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome is not enabled on Linux")
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1335,7 +1323,6 @@ func TestCallLiveBrowserReportsDisconnectedAfterLingerExtensionDisconnect(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	m.noEverydayChrome = false
 	m.env = append(chromeHome(t, "0.6.0_0"), "LINGER_LOCAL_TOOL_FIXTURE=image")
 
 	if err := m.storeBrowserConnection(&browserConnection{
@@ -1367,9 +1354,6 @@ func TestCallLiveBrowserReportsDisconnectedAfterLingerExtensionDisconnect(t *tes
 }
 
 func TestNativeBrowserCallDropsRelayClosedSessionBeforeNextCall(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome is not enabled on Linux")
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -1383,7 +1367,6 @@ func TestNativeBrowserCallDropsRelayClosedSessionBeforeNextCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
-	m.noEverydayChrome = false
 	m.env = append(chromeHome(t, "0.6.0_0"), "LINGER_LOCAL_TOOL_FIXTURE=image")
 
 	token := strings.Repeat("R", 43)
@@ -1441,9 +1424,6 @@ func TestNativeBrowserCallDropsRelayClosedSessionBeforeNextCall(t *testing.T) {
 }
 
 func TestVerifyPairedConnectionReplacementAtomicallyBumpsDisconnectGen(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome pairing is not enabled on Linux")
-	}
 	m := newPairingTestManager(t, t.TempDir(), t.TempDir(), "comp-atomic", "Atomic Mac")
 	bridge := m.BrowserBridgeHandler()
 	m.verifyUserChromeFn = func(_ context.Context, _ *browserConnection) error { return nil }

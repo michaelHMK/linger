@@ -239,21 +239,14 @@ func probeGatewayNetwork(ctx context.Context, encoded string) doctorCheck {
 // playwrightExtensionID identifies the Playwright Extension in Chrome profiles.
 const playwrightExtensionID = "mmlmfjhmonkocbjadbfplnigmagldckm"
 
-// inspectBrowserMode reports whether Chrome and the Playwright Extension are
-// present; the browser connection itself lives in the Daemon's private store.
+// inspectBrowserMode reports whether Chrome and the Linger or Playwright
+// extensions are present; the browser connection itself lives in the Daemon's
+// private store.
 func inspectBrowserMode(homeDirectory string, environment map[string]string, goos string) doctorCheck {
 	check := func(status, detail string) doctorCheck {
 		return doctorCheck{Name: "browser", Category: categoryConfiguration, Status: status, Detail: detail}
 	}
-	userData := ""
-	switch goos {
-	case "darwin":
-		userData = filepath.Join(homeDirectory, "Library", "Application Support", "Google", "Chrome")
-	case "windows":
-		if local := environmentValue(environment, "LOCALAPPDATA"); local != "" {
-			userData = filepath.Join(local, "Google", "Chrome", "User Data")
-		}
-	default:
+	if goos != "darwin" && goos != "windows" && goos != "linux" {
 		return check("pass", "Browser tools use the Chrome inside each Agent desktop on this Computer")
 	}
 	env := []string{"HOME=" + homeDirectory}
@@ -262,12 +255,19 @@ func inspectBrowserMode(homeDirectory string, environment map[string]string, goo
 			env = append(env, name+"="+value)
 		}
 	}
+	userData := localtools.ChromeUserDataDirectory(goos, env)
 	executables, edgeExecutables := localtools.BrowserCandidates(goos, env)
 	if !anyFile(executables) {
 		if anyFile(edgeExecutables) {
 			return check("pass", "Google Chrome is not installed; Agents use a dedicated Microsoft Edge profile without your sign-ins. Install Google Chrome to connect your everyday browser")
 		}
+		if goos == "linux" {
+			return check("warn", "Neither Google Chrome nor Chromium is installed, so browser tools are unavailable; desktop and file tools are unaffected")
+		}
 		return check("warn", "Neither Google Chrome nor Microsoft Edge is installed, so browser tools are unavailable; desktop and file tools are unaffected")
+	}
+	if goos == "linux" && localtools.EverydayChromeExecutable(goos, env) == "" {
+		return check("pass", "Chromium found; Agents use a dedicated Chromium profile without your sign-ins. Install Google Chrome to connect your everyday browser")
 	}
 	for _, extensionID := range localtools.LingerExtensionIDs() {
 		if profiles := profilesWithExtension(userData, extensionID); len(profiles) > 0 {
@@ -305,15 +305,6 @@ func profilesWithExtension(root, extensionID string) []string {
 	}
 	sort.Strings(found)
 	return found
-}
-
-func environmentValue(environment map[string]string, name string) string {
-	for key, value := range environment {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
 }
 
 func withVariable(environment map[string]string, key, value string) map[string]string {

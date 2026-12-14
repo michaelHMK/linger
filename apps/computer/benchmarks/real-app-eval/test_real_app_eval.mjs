@@ -399,7 +399,12 @@ test("OS-scoped tool guides, shell guards, JSON node-services trace parsing, and
   assert.ok(!linuxGuides.uiExecDesc.includes("macOS desktop:"));
   // Verify NativeLinuxToolGuide concatenation is extracted in full without backtick truncation
   assert.ok(linuxGuides.guide.includes("`teamhub web search`"));
-  assert.ok(linuxGuides.guide.endsWith("or HTML/reports (attach file)."));
+  assert.ok(linuxGuides.guide.includes("`teamhub browser connect`"));
+  assert.ok(
+    linuxGuides.guide.endsWith(
+      "and end turn (never ask for tokens/--remote-debugging-port).",
+    ),
+  );
   assert.ok(macGuides.uiExecDesc.includes("macOS desktop:"));
   assert.ok(macGuides.guide.includes("teamhub web search"));
   assert.ok(macGuides.artifactSkill.length > 100);

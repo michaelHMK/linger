@@ -1694,15 +1694,17 @@ window diff, because Cua already waits for its own read-back after input. The MC
 initialize result carries no usage instructions, because Codex prepends them to
 every tool description and the model's tool listing would be truncated.
 
-On macOS and Windows, whenever Google Chrome is installed and the owner has
-neither connected it nor skipped the connection, browser tools ask to connect
-the owner's Chrome through the Playwright Extension. Owners who choose "Skip
-and remember" (persisted as `computer-tools/browser-connections/<owner>.skip`)
-or Computers without Chrome installed (and Linux) use a dedicated local CDP
-profile stored under `computer-tools/browser-profiles/` in the state directory.
-A later successful `configure` clears the skip record automatically. That local
-profile runs in Google Chrome, or on macOS and Windows in Microsoft Edge when
-Chrome is not installed. On Linux, Chromium starts with `--password-store=basic`
+On macOS, Windows, and Linux desktops, whenever connectable Google Chrome or
+native non-Snap Chromium is installed and the owner has neither connected it
+nor skipped the connection, browser tools ask to connect the owner's browser
+through the Linger or Playwright Extension. Owners who choose "Skip and
+remember" (persisted as `computer-tools/browser-connections/<owner>.skip`),
+Snap-only Chromium installs, or Computers without a connectable Chrome/Chromium
+use a dedicated local CDP profile stored under `computer-tools/browser-profiles/`
+in the state directory. A later successful connection or `configure` clears the
+skip record automatically. That local profile runs in Google Chrome or Chromium,
+or on macOS and Windows in Microsoft Edge when Chrome is not installed. On
+Linux, Chromium starts with `--password-store=basic`
 so GNOME keyring prompts do not block automated runs. Healthy Playwright MCP and
 CDP proxy pairs for an Agent's dedicated browser are reused across Operations
 while idle (10 minutes). For `browser_navigate` calls targeting a `file://` URL
@@ -2072,16 +2074,18 @@ Linger or the extension cancels in-flight handshakes, stops active Playwright
 relays, and detaches extension debugging without closing user-created tabs.
 The official Playwright Extension's token mode (`extension_kind: "playwright"`)
 remains supported in the same private store.
-macOS and Windows support this mode; Linux returns `unsupported`. When Google
-Chrome is installed and the owner has neither connected it nor chosen "Skip and
-remember", the status is `not_connected` and browser calls wait for the user to
-connect or skip rather than silently falling back to the built-in local CDP
-browser. Completing either Linger extension pairing or Playwright token
-configuration clears any earlier "Skip and remember" marker for that owner. A
-Computer that can connect the everyday browser declares the host capability
-`browser_connection`. A Linux Computer, or one without the local browser tools,
-does not declare it, answers a connection request as unsupported, and does not
-tell Agents to post a connection card.
+macOS, Windows, and Linux desktops support this mode (on Linux, Google Chrome or
+native non-Snap Chromium, honoring `XDG_CONFIG_HOME`; Snap-only Chromium cannot
+run the host Native Messaging executable and keeps the isolated profile). When
+a connectable Chrome or Chromium is installed and the owner has neither
+connected it nor chosen "Skip and remember", the status is `not_connected` and
+browser calls wait for the user to connect or skip rather than silently falling
+back to the built-in local CDP browser. Completing either Linger extension
+pairing or Playwright token configuration clears any earlier "Skip and remember"
+marker for that owner. A Computer that can connect the everyday browser
+declares the host capability `browser_connection`. A Computer without the local
+browser tools does not declare it, answers a connection request as unsupported,
+and does not tell Agents to post a connection card.
 
 On Linux the managed browser is the first Google Chrome or Chromium found in the
 usual install folders, Snap included, and then on `PATH`. A Snap browser keeps

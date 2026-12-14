@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -336,7 +337,7 @@ func (s *userChromeSession) close() error {
 func (m *Manager) startUserChromeBrowser(ctx context.Context, chrome *browserConnection, launch playwrightLaunch) (*mcpClient, error) {
 	// Without an explicit path Playwright falls back to its own channel lookup,
 	// whose failure carries only prose; check the standard location here.
-	executable := chromeExecutable(m.env)
+	executable := EverydayChromeExecutable(runtime.GOOS, m.env)
 	if executable == "" {
 		return nil, &BrowserCommandError{"BROWSER_UNAVAILABLE", "Google Chrome was not found at its standard location", false}
 	}

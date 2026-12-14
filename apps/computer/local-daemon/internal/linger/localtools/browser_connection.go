@@ -108,17 +108,17 @@ type BrowserCommandError struct {
 func (e *BrowserCommandError) Error() string { return e.Code + ": " + e.Message }
 
 // ConnectsEverydayBrowser reports whether this Computer can attach the
-// user's everyday Chrome. Linux cannot, so it does not declare the capability.
+// user's everyday Chrome.
 func (m *Manager) ConnectsEverydayBrowser() bool { return m.userChromeSupported() }
 
 func (m *Manager) userChromeSupported() bool {
 	return m.journal != nil && !m.noEverydayChrome
 }
 
-// everydayChrome reports whether Google Chrome is installed on this native
-// desktop and can be connected through the Linger or Playwright Extension.
+// everydayChrome reports whether a connectable Google Chrome or Chromium
+// is installed on this native desktop for the Linger or Playwright Extension.
 func (m *Manager) everydayChrome() bool {
-	return m.userChromeSupported() && chromeExecutable(m.env) != ""
+	return m.userChromeSupported() && EverydayChromeExecutable(runtime.GOOS, m.env) != ""
 }
 
 // everydayChromeForOwner reports whether browser calls for this owner should

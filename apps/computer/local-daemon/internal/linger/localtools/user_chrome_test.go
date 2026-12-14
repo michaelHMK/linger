@@ -24,9 +24,13 @@ func TestUserChromeBrowserUsesExtensionAndKeepsTokenInEnvironment(t *testing.T) 
 	}
 	chromeEnv := fakeEverydayChrome(t)
 	marker := filepath.Join(t.TempDir(), "launch.json")
+	opDir, err := os.MkdirTemp(t.TempDir(), "op-")
+	if err != nil {
+		t.Fatal(err)
+	}
 	m := &Manager{options: Options{NodePath: executable, PlaywrightEntry: "/bundle/playwright-mcp/cli.js"},
-		env: []string{chromeEnv, "LINGER_LOCAL_TOOL_FIXTURE=record-launch", "LINGER_LOCAL_TOOL_MARKER=" + marker}}
-	op := &operation{manager: m, spec: provider.OperationSpec{WorkingDirectory: t.TempDir()}, directory: t.TempDir(), cancel: func() {}}
+		env: append(chromeEnv, "LINGER_LOCAL_TOOL_FIXTURE=record-launch", "LINGER_LOCAL_TOOL_MARKER="+marker)}
+	op := &operation{manager: m, spec: provider.OperationSpec{WorkingDirectory: t.TempDir()}, directory: opDir, cancel: func() {}}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	client, err := op.startUserChromeBrowser(ctx, &browserConnection{Token: "secret-extension-token", Profile: "Profile 1"})
@@ -43,7 +47,7 @@ func TestUserChromeBrowserUsesExtensionAndKeepsTokenInEnvironment(t *testing.T) 
 		t.Fatalf("launch was not recorded: %v", err)
 	}
 	config := filepath.Join(op.directory, "browser-user-chrome.json")
-	if !strings.HasPrefix(strings.Join(launch.Args, "|"), "/bundle/playwright-mcp/cli.js|--config|"+config+"|--extension|--profile-dir-name|Profile 1|--executable-path|"+chromeExecutable(m.env)) {
+	if !strings.HasPrefix(strings.Join(launch.Args, "|"), "/bundle/playwright-mcp/cli.js|--config|"+config+"|--extension|--profile-dir-name|Profile 1|--executable-path|"+EverydayChromeExecutable(runtime.GOOS, m.env)) {
 		t.Fatalf("argv=%q", launch.Args)
 	}
 	if launch.Token != "secret-extension-token" {
@@ -219,6 +223,10 @@ func TestBrowserConfigureWaitsForNoTaskOnTheProfile(t *testing.T) {
 		m.env = []string{"LOCALAPPDATA=" + home}
 		executable = filepath.Join(home, "Google", "Chrome", "Application", "chrome.exe")
 		data = filepath.Join(home, "Google", "Chrome", "User Data")
+	case "linux":
+		bin := filepath.Join(home, "bin")
+		m.env = []string{"HOME=" + home, "PATH=" + bin}
+		executable = filepath.Join(bin, "google-chrome")
 	default:
 		t.Skip("everyday Chrome exists only on native desktops")
 	}
@@ -227,6 +235,9 @@ func TestBrowserConfigureWaitsForNoTaskOnTheProfile(t *testing.T) {
 	}
 	if err := os.WriteFile(executable, nil, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if data == "" {
+		data = chromeUserDataDirectory(m.env)
 	}
 	if err := os.MkdirAll(filepath.Join(data, "Default", "Extensions", playwrightExtensionID), 0o700); err != nil {
 		t.Fatal(err)
@@ -262,7 +273,7 @@ func TestBrowserToolsNameTheirChrome(t *testing.T) {
 	}
 	unconnectable := describeBrowserMode(append([]tool(nil), catalog...), false, false, false)
 	if strings.Contains(unconnectable[0].Description, "teamhub browser connect") || !strings.Contains(unconnectable[0].Description, "cannot connect") {
-		t.Fatalf("Linux guidance offers a connection: %+v", unconnectable)
+		t.Fatalf("unconnectable guidance offers a connection: %+v", unconnectable)
 	}
 }
 
@@ -336,9 +347,9 @@ func TestRejectedConnectionRecoversAfterReconnect(t *testing.T) {
 }
 
 func TestChildEnvironmentKeepsWindowsFolders(t *testing.T) {
-	env := childEnvironment(map[string]string{"PATH": "/bin", "LOCALAPPDATA": `C:\Users\u\AppData\Local`, "NODE_OPTIONS": "--inspect", "GATEWAY_TOKEN": "secret"})
+	env := childEnvironment(map[string]string{"PATH": "/bin", "XDG_CONFIG_HOME": "/home/u/.config", "LOCALAPPDATA": `C:\Users\u\AppData\Local`, "NODE_OPTIONS": "--inspect", "GATEWAY_TOKEN": "secret"})
 	joined := strings.Join(env, "\n")
-	if !strings.Contains(joined, "LOCALAPPDATA=") || strings.Contains(joined, "NODE_OPTIONS") || strings.Contains(joined, "secret") {
+	if !strings.Contains(joined, "LOCALAPPDATA=") || !strings.Contains(joined, "XDG_CONFIG_HOME=") || strings.Contains(joined, "NODE_OPTIONS") || strings.Contains(joined, "secret") {
 		t.Fatalf("child environment=%q", env)
 	}
 }
@@ -386,8 +397,8 @@ func TestBrowserToolsBindWithoutDesktopDriver(t *testing.T) {
 }
 
 func TestUnusableSavedConnectionFailsOnlyBrowserCalls(t *testing.T) {
-	if !nativeDesktop() || runtime.GOOS == "linux" {
-		t.Skip("everyday Chrome is connected on macOS and Windows only")
+	if !nativeDesktop() {
+		t.Skip("everyday Chrome is connected on native desktops only")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -513,7 +524,7 @@ func TestLaterTasksOfAnAgentReuseTheEverydayChromeConnection(t *testing.T) {
 	m := newConnectionManager(t)
 	m.options.NodePath, m.options.PlaywrightEntry = executable, fixtureEntry(t)
 	chromeEnv := fakeEverydayChrome(t)
-	m.env = []string{chromeEnv, "LINGER_LOCAL_TOOL_FIXTURE=count-launch", "LINGER_LOCAL_TOOL_MARKER=" + marker}
+	m.env = append(chromeEnv, "LINGER_LOCAL_TOOL_FIXTURE=count-launch", "LINGER_LOCAL_TOOL_MARKER="+marker)
 	workspace := t.TempDir()
 	chrome := &browserConnection{Profile: "Default", Token: "token-a", State: browserConnected}
 	task := func(agent string, broken bool) {
@@ -571,17 +582,24 @@ func TestLaterTasksOfAnAgentReuseTheEverydayChromeConnection(t *testing.T) {
 	}
 }
 
-// fakeEverydayChrome places an empty Chrome executable where chromeExecutable
-// looks for a per-user install and returns the environment entry naming it.
-func fakeEverydayChrome(t *testing.T) string {
+// fakeEverydayChrome places an empty Chrome executable where EverydayChromeExecutable
+// looks and returns the environment entries naming it.
+func fakeEverydayChrome(t *testing.T) []string {
 	t.Helper()
 	home := t.TempDir()
-	var chromeEnv, chrome string
+	var env []string
+	var chrome string
 	switch runtime.GOOS {
 	case "darwin":
-		chromeEnv, chrome = "HOME="+home, filepath.Join(home, "Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+		env = []string{"HOME=" + home}
+		chrome = filepath.Join(home, "Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 	case "windows":
-		chromeEnv, chrome = "LOCALAPPDATA="+home, filepath.Join(home, "Google", "Chrome", "Application", "chrome.exe")
+		env = []string{"LOCALAPPDATA=" + home}
+		chrome = filepath.Join(home, "Google", "Chrome", "Application", "chrome.exe")
+	case "linux":
+		bin := filepath.Join(home, "bin")
+		env = []string{"HOME=" + home, "PATH=" + bin}
+		chrome = filepath.Join(bin, "google-chrome")
 	default:
 		t.Skip("everyday Chrome exists only on native desktops")
 	}
@@ -591,14 +609,14 @@ func fakeEverydayChrome(t *testing.T) string {
 	if err := os.WriteFile(chrome, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return chromeEnv
+	return env
 }
 
 func TestUnconfirmedEverydayChromeStartStaysWithItsTask(t *testing.T) {
 	m := newConnectionManager(t)
 	// A failed executable launch is reported as unconfirmed cleanup.
 	m.options.NodePath, m.options.PlaywrightEntry = filepath.Join(t.TempDir(), "missing-node"), fixtureEntry(t)
-	m.env = []string{fakeEverydayChrome(t)}
+	m.env = fakeEverydayChrome(t)
 	chrome := &browserConnection{Profile: "Default", Token: "token-a", State: browserConnected}
 	_, cancel := context.WithCancel(t.Context())
 	op := &operation{manager: m, label: "linger-test", directory: t.TempDir(), cancel: cancel, userChrome: chrome,
@@ -638,7 +656,7 @@ func TestDroppedEverydayChromeSessionLeavesTheSharedTable(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "launches")
 	m := newConnectionManager(t)
 	m.options.NodePath, m.options.PlaywrightEntry = executable, fixtureEntry(t)
-	m.env = []string{fakeEverydayChrome(t), "LINGER_LOCAL_TOOL_FIXTURE=count-launch", "LINGER_LOCAL_TOOL_MARKER=" + marker}
+	m.env = append(fakeEverydayChrome(t), "LINGER_LOCAL_TOOL_FIXTURE=count-launch", "LINGER_LOCAL_TOOL_MARKER="+marker)
 	workspace := t.TempDir()
 	chrome := &browserConnection{Profile: "Default", Token: "token-a", State: browserConnected}
 	start := func() *operation {
@@ -680,7 +698,7 @@ func TestDroppedEverydayChromeSessionLeavesTheSharedTable(t *testing.T) {
 func TestExpiredEverydayChromeWithUnconfirmedStopStaysForRetries(t *testing.T) {
 	m := newConnectionManager(t)
 	m.options.NodePath, m.options.PlaywrightEntry = filepath.Join(t.TempDir(), "missing-node"), fixtureEntry(t)
-	m.env = []string{fakeEverydayChrome(t)}
+	m.env = fakeEverydayChrome(t)
 	chrome := &browserConnection{Profile: "Default", Token: "token-a", State: browserConnected}
 	op := &operation{manager: m, directory: t.TempDir(), userChrome: chrome,
 		spec: provider.OperationSpec{TenantID: "t", OwnerActorID: "u", AgentID: "a", WorkingDirectory: t.TempDir()}}
@@ -906,8 +924,8 @@ func TestExtensionFileAccessPreference(t *testing.T) {
 }
 
 func TestFileUploadReportsExtensionWithoutFileAccess(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("the everyday Chrome is connected on macOS and Windows")
+	if !nativeDesktop() {
+		t.Skip("the everyday Chrome is connected on native desktops")
 	}
 	m := newConnectionManager(t)
 	m.env = chromeHome(t, "0.6.0_0")
@@ -926,7 +944,7 @@ func TestFileUploadReportsExtensionWithoutFileAccess(t *testing.T) {
 }
 
 func TestToolGuidesCoverEverydayChromeConnection(t *testing.T) {
-	for name, guide := range map[string]string{"macOS": MacToolGuide, "Windows": WindowsToolGuide} {
+	for name, guide := range map[string]string{"macOS": MacToolGuide, "Windows": WindowsToolGuide, "Linux": NativeLinuxToolGuide} {
 		for _, want := range []string{
 			"teamhub browser connect",
 			"BROWSER_CONNECTION_REQUIRED",
@@ -938,13 +956,6 @@ func TestToolGuidesCoverEverydayChromeConnection(t *testing.T) {
 				t.Fatalf("%s ToolGuide missing %q", name, want)
 			}
 		}
-	}
-	if !strings.Contains(NativeLinuxToolGuide, "use ui.page when asked to search in a browser") ||
-		!strings.Contains(NativeLinuxToolGuide, "finish explicit desktop tasks with app defaults") {
-		t.Fatal("Linux ToolGuide missing explicit browser search or workflow continuity guidance")
-	}
-	if strings.Contains(NativeLinuxToolGuide, "teamhub browser connect") {
-		t.Fatal("Linux ToolGuide should not mention teamhub browser connect")
 	}
 }
 
@@ -988,14 +999,14 @@ func TestToolGuidesStayLeanWithoutPlaybookDuplication(t *testing.T) {
 			}
 		}
 	}
-	if len(MacToolGuide) > 900 || len(WindowsToolGuide) > 650 || len(NativeLinuxToolGuide) > 450 {
+	if len(MacToolGuide) > 900 || len(WindowsToolGuide) > 650 || len(NativeLinuxToolGuide) > 650 {
 		t.Fatalf("ToolGuides exceeded lean budget: mac=%d win=%d linux=%d", len(MacToolGuide), len(WindowsToolGuide), len(NativeLinuxToolGuide))
 	}
 }
 
 func TestInstalledChromeDetectionAndSkipRememberFallback(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("everyday Chrome exists only on macOS and Windows")
+	if !nativeDesktop() {
+		t.Skip("everyday Chrome exists only on native desktops")
 	}
 	stateDir := t.TempDir()
 	journal, err := openJournal(filepath.Join(stateDir, "action.json"))
@@ -1006,7 +1017,7 @@ func TestInstalledChromeDetectionAndSkipRememberFallback(t *testing.T) {
 	m := &Manager{
 		options:        Options{StateDirectory: stateDir},
 		journal:        journal,
-		env:            []string{chromeEnv},
+		env:            chromeEnv,
 		operations:     map[*operation]bool{},
 		chromeProfiles: map[string]chan struct{}{},
 	}
@@ -1046,7 +1057,7 @@ func TestInstalledChromeDetectionAndSkipRememberFallback(t *testing.T) {
 	restarted := &Manager{
 		options:        Options{StateDirectory: stateDir},
 		journal:        journal,
-		env:            []string{chromeEnv},
+		env:            chromeEnv,
 		operations:     map[*operation]bool{},
 		chromeProfiles: map[string]chan struct{}{},
 	}
@@ -1071,8 +1082,8 @@ func TestInstalledChromeDetectionAndSkipRememberFallback(t *testing.T) {
 }
 
 func TestBrowserConfigureClearsSkipFlagOnSuccess(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("everyday Chrome exists only on macOS and Windows")
+	if !nativeDesktop() {
+		t.Skip("everyday Chrome exists only on native desktops")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -1205,8 +1216,8 @@ func TestLiveAnnotateBotWallKeepsMetaAndSafeFallbackHint(t *testing.T) {
 }
 
 func TestBrowserSkipDoesNotWipeActiveConnectedChrome(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("everyday Chrome exists only on macOS and Windows")
+	if !nativeDesktop() {
+		t.Skip("everyday Chrome exists only on native desktops")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -1241,8 +1252,8 @@ func TestBrowserSkipDoesNotWipeActiveConnectedChrome(t *testing.T) {
 }
 
 func TestConnectedUserChromeNotOverBlockedByNonBotWallLaunchAppRoute(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("everyday Chrome exists only on macOS and Windows")
+	if !nativeDesktop() {
+		t.Skip("everyday Chrome exists only on native desktops")
 	}
 	m := newConnectionManager(t)
 	conn := &browserConnection{
@@ -1291,5 +1302,102 @@ func TestConnectedUserChromeNotOverBlockedByNonBotWallLaunchAppRoute(t *testing.
 	_, err := op.nativeBrowserCall(t.Context(), "browser_navigate", json.RawMessage(`{"url":"https://tickets.example.net/seat"}`))
 	if !errors.Is(err, errNotSent) || !strings.Contains(err.Error(), "COMPUTER_ROUTE_HUMANLIKE") {
 		t.Fatalf("user_authorized route did not short-circuit connected User Chrome: %v", err)
+	}
+}
+
+func TestLinuxEverydayChromePathsAndSnapFilter(t *testing.T) {
+	home := t.TempDir()
+	xdg := t.TempDir()
+	if got := linuxConfigDir(home, nil); got != filepath.Join(home, ".config") {
+		t.Fatalf("default linuxConfigDir = %q, want %q", got, filepath.Join(home, ".config"))
+	}
+	if got := linuxConfigDir(home, []string{"XDG_CONFIG_HOME=relative/dir"}); got != filepath.Join(home, ".config") {
+		t.Fatalf("relative XDG_CONFIG_HOME linuxConfigDir = %q, want default", got)
+	}
+	if got := linuxConfigDir(home, []string{"XDG_CONFIG_HOME=" + xdg}); got != xdg {
+		t.Fatalf("absolute XDG_CONFIG_HOME linuxConfigDir = %q, want %q", got, xdg)
+	}
+
+	if got := linuxChromeUserDataDir(xdg, "/usr/bin/google-chrome"); got != filepath.Join(xdg, "google-chrome") {
+		t.Fatalf("google-chrome user data dir = %q", got)
+	}
+	if got := linuxChromeUserDataDir(xdg, "/usr/bin/chromium"); got != filepath.Join(xdg, "chromium") {
+		t.Fatalf("chromium user data dir = %q", got)
+	}
+	if got := linuxChromeUserDataDir(xdg, "/usr/bin/chromium-browser"); got != filepath.Join(xdg, "chromium") {
+		t.Fatalf("chromium-browser user data dir = %q", got)
+	}
+	if got := linuxChromeUserDataDir(xdg, ""); got != filepath.Join(xdg, "google-chrome") {
+		t.Fatalf("empty executable user data dir = %q", got)
+	}
+
+	candidates := []string{
+		"/usr/bin/google-chrome",
+		"/snap/bin/chromium",
+		"/usr/bin/chromium",
+		"/usr/bin/chromium-browser",
+		"/bin/chromium-browser",
+	}
+	onlySnapAndWrapper := map[string]bool{
+		"/snap/bin/chromium":        true,
+		"/usr/bin/chromium-browser": true,
+		"/bin/chromium-browser":     true,
+	}
+	if got := everydayChromeExecutableFrom("linux", candidates, func(p string) bool { return onlySnapAndWrapper[p] }); got != "" {
+		t.Fatalf("snap-only chromium should not be connectable, got %q", got)
+	}
+	snapSymlinks := map[string]string{
+		"/usr/local/bin/chromium":         "/snap/bin/chromium",
+		"/usr/local/bin/chromium-browser": "/usr/bin/snap",
+	}
+	symlinkCandidates := []string{
+		"/usr/local/bin/chromium",
+		"/usr/local/bin/chromium-browser",
+		"/usr/bin/chromium",
+	}
+	if got := everydayChromeExecutableWith(
+		"linux",
+		symlinkCandidates,
+		func(p string) bool {
+			return p == "/usr/local/bin/chromium" || p == "/usr/local/bin/chromium-browser" || p == "/usr/bin/chromium"
+		},
+		func(p string) string {
+			if target, ok := snapSymlinks[p]; ok {
+				return target
+			}
+			return p
+		},
+	); got != "/usr/bin/chromium" {
+		t.Fatalf("expected native /usr/bin/chromium past snap symlinks, got %q", got)
+	}
+	snapPlusNative := map[string]bool{
+		"/snap/bin/chromium":        true,
+		"/usr/bin/chromium-browser": true,
+		"/usr/bin/chromium":         true,
+	}
+	if got := everydayChromeExecutableFrom("linux", candidates, func(p string) bool { return snapPlusNative[p] }); got != "/usr/bin/chromium" {
+		t.Fatalf("expected native /usr/bin/chromium past snap, got %q", got)
+	}
+	nativeWrapperOnly := map[string]bool{"/usr/bin/chromium-browser": true}
+	if got := everydayChromeExecutableFrom("linux", candidates, func(p string) bool { return nativeWrapperOnly[p] }); got != "/usr/bin/chromium-browser" {
+		t.Fatalf("expected /usr/bin/chromium-browser without snap, got %q", got)
+	}
+	if got := everydayChromeExecutableFrom("darwin", []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}, func(p string) bool { return true }); got == "" {
+		t.Fatal("expected darwin candidate to pass through")
+	}
+
+	if runtime.GOOS == "linux" {
+		m, err := New(Options{StateDirectory: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		if !m.ConnectsEverydayBrowser() {
+			t.Fatal("expected ConnectsEverydayBrowser() == true on Linux")
+		}
+		status, err := m.BrowserConnection(t.Context(), "tenant", "owner", "status", "", "")
+		if err != nil || status.Platform != "linux" || status.PairingSupported == nil || !*status.PairingSupported {
+			t.Fatalf("unexpected Linux BrowserConnection status=%+v err=%v", status, err)
+		}
 	}
 }

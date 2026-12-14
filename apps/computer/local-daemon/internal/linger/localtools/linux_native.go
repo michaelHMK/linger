@@ -461,5 +461,6 @@ func (op *operation) closeLinux() error {
 	return nil
 }
 
-// NativeLinuxToolGuide describes Linux desktop and browser entry points.
-const NativeLinuxToolGuide = `UI automation (computer.ui_exec): ui.page for live web pages (use ui.page when asked to search in a browser), ui.computer (get_window_state, screenshot, run_actions, open_url) for X11 apps (humanlike-browse for watched/signed-in sites); finish explicit desktop tasks with app defaults. Never use ui_exec for chat, math/coding/writing, ask-user cards, web search (` + "`teamhub web search`" + `), or HTML/reports (attach file).`
+// NativeLinuxToolGuide describes Linux desktop and Chrome entry points.
+const NativeLinuxToolGuide = `UI automation (computer.ui_exec): ui.page for live web pages (use ui.page when asked to search in a browser), ui.computer (get_window_state, screenshot, run_actions, open_url) for X11 apps (humanlike-browse for watched/signed-in sites); finish explicit desktop tasks with app defaults. Never use ui_exec for chat, math/coding/writing, ask-user cards, web search (` + "`teamhub web search`" + `), or HTML/reports (attach file).
+Everyday Chrome: only on BROWSER_CONNECTION_REQUIRED or BROWSER_CONNECTION_INVALID, run ` + "`teamhub browser connect`" + ` and end turn (never ask for tokens/--remote-debugging-port).`

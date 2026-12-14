@@ -125,7 +125,7 @@ func TestNativeLinuxParseWindowAndHotkeyArguments(t *testing.T) {
 	}
 }
 
-func TestNativeLinuxKeepsEverydayChromeUnsupported(t *testing.T) {
+func TestNativeLinuxEnablesEverydayChrome(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux only")
 	}
@@ -133,11 +133,16 @@ func TestNativeLinuxKeepsEverydayChromeUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = manager.Close() })
 	if manager.journal == nil {
 		t.Fatal("native Linux desktop input has no action journal")
 	}
-	if status := manager.browserStatus("", "", nil); status.State != browserUnsupported {
-		t.Fatalf("browser status = %q", status.State)
+	if !manager.ConnectsEverydayBrowser() {
+		t.Fatal("expected ConnectsEverydayBrowser() == true on Linux")
+	}
+	status := manager.browserStatus("", "", nil)
+	if status.State != browserIsolated || status.Platform != "linux" {
+		t.Fatalf("browser status = %+v, want isolated on linux", status)
 	}
 }
 
